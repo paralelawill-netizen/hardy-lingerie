@@ -8,6 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Inter:wght@300;400;500;600;700&family=Montserrat:wght@200;300;400;500;600&display=swap" rel="stylesheet" />
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <style>
     :root {
       --hardy-wine: #73131E;
@@ -444,6 +445,57 @@
   </div>
 
   <script>
+    // ---------- CONEXÃO SUPABASE ----------
+    const SUPABASE_URL = 'https://jelqgpkpfwfqizfcxelu.supabase.co';
+    const SUPABASE_KEY = 'sb_publishable_V9yqswyAm4RZe_yCJb_mlQ_WUJu_gDX';
+    const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
+    async function syncFromSupabase() {
+      try {
+        const [setRes, catRes, prodRes, ordRes, usrRes] = await Promise.all([
+          sb.from('settings').select('*').eq('id', 1).maybeSingle(),
+          sb.from('categories').select('*').order('created_at', { ascending: true }),
+          sb.from('products').select('*').order('created_at', { ascending: false }),
+          sb.from('orders').select('*').order('created_at', { ascending: false }),
+          sb.from('users').select('*').order('created_at', { ascending: true })
+        ]);
+
+        if (setRes.data) {
+          settings = {
+            whatsapp: setRes.data.whatsapp || settings.whatsapp,
+            email: setRes.data.email || settings.email,
+            instagram: setRes.data.instagram || settings.instagram,
+            address: setRes.data.address || settings.address,
+            hours: setRes.data.hours || settings.hours,
+            marquee: setRes.data.marquee || settings.marquee
+          };
+          applySettingsUI();
+        }
+        if (catRes.data && catRes.data.length) {
+          categories = catRes.data;
+          renderCategoriesUI();
+        }
+        if (prodRes.data && prodRes.data.length) {
+          products = prodRes.data.map(p => ({
+            ...p,
+            price: Number(p.price),
+            sizes: Array.isArray(p.sizes) ? p.sizes : ['P', 'M', 'G', 'GG'],
+            colors: Array.isArray(p.colors) ? p.colors : []
+          }));
+          renderFeatured();
+          renderCatalog();
+        }
+        if (ordRes.data) {
+          orders = ordRes.data;
+        }
+        if (usrRes.data && usrRes.data.length) {
+          users = usrRes.data.map(u => ({ ...u, lastLogin: u.last_login || 'Nunca' }));
+        }
+      } catch (err) {
+        console.warn('Supabase ainda não configurado:', err);
+      }
+    }
+
     // ---------- TOAST (sem alert/confirm) ----------
     let toastTimer = null;
     function showToast(msg) {
@@ -949,6 +1001,7 @@
       };
       orders.unshift(order);
       save(KEYS.orders, orders);
+      sb.from('orders').insert([order]).then(() => {});
 
       const cleanPhone = (settings.whatsapp || '').replace(/\D/g, '');
       const itemsText = bag.map(i => `• ${i.name} (${i.color} / ${i.size}) - ${formatBRL(i.price)}`).join('%0A');
@@ -995,6 +1048,7 @@
       }
       found.lastLogin = new Date().toLocaleString('pt-BR');
       save(KEYS.users, users);
+      sb.from('users').update({ last_login: found.lastLogin }).eq('id', found.id).then(() => {});
       currentUser = found;
       addLog(`Login realizado por ${found.name}`);
       closeAuthModal();
@@ -1289,6 +1343,7 @@
       orders[idx].status = status;
       orders[idx].responsible = currentUser.name;
       save(KEYS.orders, orders);
+      sb.from('orders').update({ status, responsible: currentUser.name }).eq('id', orders[idx].id).then(() => {});
       addLog(`Alterou pedido ${orders[idx].id} para "${status}"`);
       renderAdminContent();
       showToast('Status do pedido atualizado.');
@@ -1313,6 +1368,7 @@
       };
       products.unshift(prod);
       save(KEYS.products, products);
+      sb.from('products').insert([prod]).then(() => {});
       addLog(`Cadastrou o produto "${prod.name}"`);
       renderFeatured();
       renderCatalog();
@@ -1324,6 +1380,7 @@
     function deleteProduct(idx) {
       const removed = products.splice(idx, 1)[0];
       save(KEYS.products, products);
+      sb.from('products').delete().eq('id', removed.id).then(() => {});
       addLog(`Excluiu o produto "${removed.name}"`);
       renderFeatured();
       renderCatalog();
@@ -1341,6 +1398,7 @@
       };
       categories.push(cat);
       save(KEYS.categories, categories);
+      sb.from('categories').insert([cat]).then(() => {});
       addLog(`Adicionou a categoria "${cat.name}"`);
       renderCategoriesUI();
       renderAdminTabs();
@@ -1351,6 +1409,7 @@
     function deleteCategory(idx) {
       const removed = categories.splice(idx, 1)[0];
       save(KEYS.categories, categories);
+      sb.from('categories').delete().eq('id', removed.id).then(() => {});
       addLog(`Excluiu a categoria "${removed.name}"`);
       renderCategoriesUI();
       renderAdminTabs();
@@ -1371,6 +1430,7 @@
       };
       users.push(u);
       save(KEYS.users, users);
+      sb.from('users').insert([{ id: u.id, name: u.name, email: u.email, password: u.password, role: u.role, status: u.status, last_login: u.lastLogin }]).then(() => {});
       addLog(`Criou login para "${u.name}" (${u.role})`);
       renderAdminTabs();
       renderAdminContent();
@@ -1380,6 +1440,7 @@
     function toggleUserStatus(idx) {
       users[idx].status = users[idx].status === 'Ativo' ? 'Bloqueado' : 'Ativo';
       save(KEYS.users, users);
+      sb.from('users').update({ status: users[idx].status }).eq('id', users[idx].id).then(() => {});
       addLog(`Alterou status de "${users[idx].name}" para ${users[idx].status}`);
       renderAdminContent();
       showToast(`Usuário ${users[idx].status.toLowerCase()}.`);
@@ -1388,6 +1449,7 @@
     function deleteUser(idx) {
       const removed = users.splice(idx, 1)[0];
       save(KEYS.users, users);
+      sb.from('users').delete().eq('id', removed.id).then(() => {});
       addLog(`Excluiu o login "${removed.name}"`);
       renderAdminTabs();
       renderAdminContent();
@@ -1405,6 +1467,7 @@
         marquee: document.getElementById('sMarquee').value.trim()
       };
       save(KEYS.settings, settings);
+      sb.from('settings').upsert([{ id: 1, ...settings }]).then(() => {});
       addLog('Atualizou as informações de contato da loja');
       applySettingsUI();
       showToast('Configurações salvas e aplicadas na loja!');
@@ -1418,6 +1481,7 @@
       renderFeatured();
       renderCatalog();
       renderBag();
+      syncFromSupabase();
       setTimeout(closeSplash, 2600);
     });
   </script>
